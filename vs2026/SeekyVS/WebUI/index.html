@@ -498,7 +498,7 @@
                     symbols: name=symbol name, +kind/line/text and nameRanges = [start,end)
                     char indices into NAME — symbol rows highlight the name, not the line)
                     VSNeo list modes (buffers, oldfiles, marks, registers, diagnostics, keymaps,
-                    command_history, search_history; host-entered, list on an empty query):
+                    command_history, search_history, quickfix, breakpoints; host-entered, list on an empty query):
                     items [{ name, kind, detail, nameRanges, path?, line?, col?, preview?,
                     pick? }] - pick rows send 'pick', the rest 'open'; preview is shown as is
                     { type: 'preview', path, content, line? }   dirs: content = entry listing
@@ -690,6 +690,8 @@
         keymaps: 'Keymaps',
         command_history: 'Command History',
         search_history: 'Search History',
+        quickfix: 'Quickfix',
+        breakpoints: 'Breakpoints',
       };
 
       function isListMode() {
@@ -1307,6 +1309,8 @@
           ['keymaps  ␣sk', 'your mappings; Enter runs one', 'vsneo'],
           ['command_history  ␣s:', 'past commands; Enter runs one', 'vsneo'],
           ['search_history  ␣s?', 'past searches; Enter searches', 'vsneo'],
+          ['quickfix  ␣sq', 'the quickfix list; Enter jumps, :cnext carries on', 'vsneo'],
+          ['breakpoints  ␣sB', 'breakpoints', 'vsneo'],
         ]],
       ];
       var HELP_NOTE_VSNEO = '␣ is <leader>; those keys are only set where your config leaves them free. C-S-A is Ctrl+Shift+Alt and works in insert mode too.';
