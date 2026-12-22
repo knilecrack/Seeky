@@ -439,7 +439,11 @@
       }
 
     Message contract:
-      page -> host: { type: 'search', query, mode, grepMode, fileMode }
+      page -> host: { type: 'search', query, mode, grepMode, fileMode, defsOnly }
+                                                                defsOnly: the Ctrl+D filter; in
+                                                                'grep' the host returns only
+                                                                definitions (a host may ignore
+                                                                it: the page filters as well)
                                                                 mode: 'files' | 'grep' | 'buffer' | 'git'
                                                                       | 'mixed' | 'symbols';
                                                                 mixed = Files & Folders (fff
@@ -710,7 +714,9 @@
           statusEl.textContent = HINT;
           return;
         }
-        send({ type: 'search', query: query, mode: mode, grepMode: grepMode, fileMode: fileMode });
+        // defsOnly rides along so the host can filter before its result cap: the page-side
+        // filter below only ever sees the first hundred matches.
+        send({ type: 'search', query: query, mode: mode, grepMode: grepMode, fileMode: fileMode, defsOnly: defsOnly });
       }
 
       // Current File is Live Grep scoped to one document: same rows, sub-modes and defs filter.
@@ -791,13 +797,20 @@
         sendSearch();
       }
 
-      // Ctrl+D: filter grep rows to definitions only (page-side). Sticky — it survives both a new
-      // search and a popup close, so a grep session stays filtered once you ask for it.
+      // Ctrl+D: filter grep rows to definitions only. Sticky — it survives both a new search and a
+      // popup close, so a grep session stays filtered once you ask for it. Live Grep asks the host
+      // again, which filters the whole workspace; the page-side filter covers Current File and a
+      // host that ignores the flag.
       function toggleDefsOnly() {
         if (!isGrepLike()) {
           return;
         }
         defsOnly = !defsOnly;
+        if (mode === 'grep') {
+          sendState();
+          sendSearch();
+          return;
+        }
         var keep = isVisible(selected);
         if (!keep) {
           selected = nearestVisible(0, 1);

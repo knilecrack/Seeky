@@ -11,10 +11,10 @@ using System.Text.RegularExpressions;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This replaces fff's <c>classify_definitions</c> flag, which the shipped <c>fff_c.dll</c>
-/// (v0.10.1) reports as <c>false</c> for every match — including obvious declarations like
-/// <c>public Task StartAsync(...)</c>. The <c>is_definition</c> bit is still read from the
-/// native side but is not trusted; see <see cref="SymbolIndex"/> for how the results are used.
+/// This began as a replacement for fff's <c>classify_definitions</c> flag, which
+/// <c>fff_c.dll</c> v0.10.1 reported as <c>false</c> for every match. From v0.12 the
+/// <c>is_definition</c> bit works, and grep rows take either opinion: fff has no rule for a C#
+/// property or field, this class none for Lua. <see cref="SymbolIndex"/> asks only this class.
 /// </para>
 /// <para>
 /// The C-family rule is gated on a leading declaration modifier (<c>public</c>, <c>static</c>, …).
