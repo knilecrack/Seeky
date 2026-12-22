@@ -557,12 +557,14 @@ internal static class SeekyModalWindowManager
                         string mode = GetString(doc.RootElement, "mode") ?? "files";
                         string grepMode = GetString(doc.RootElement, "grepMode") ?? "plain";
                         string fileMode = GetString(doc.RootElement, "fileMode") ?? "fuzzy";
+                        bool defsOnly = doc.RootElement.TryGetProperty("defsOnly", out JsonElement defsFilter)
+                            && defsFilter.ValueKind == JsonValueKind.True;
                         SeekyLog.Info($"WebMessageReceived: search mode={mode} grepMode={grepMode} fileMode={fileMode} query='{query}'");
 
                         // On the threadpool, not the pump: the search path makes extensibility
                         // RPC calls (Editor/Workspaces), and the SDK's sync-over-async lazy
                         // service init deadlocks the pump thread.
-                        Task.Run(() => HandleSearchAsync(query, mode, grepMode, fileMode)).Forget();
+                        Task.Run(() => HandleSearchAsync(query, mode, grepMode, fileMode, defsOnly)).Forget();
                         break;
                     }
 
@@ -1216,7 +1218,8 @@ internal static class SeekyModalWindowManager
         }
     }
 
-    private static async Task HandleSearchAsync(string query, string mode, string grepMode, string fileMode)
+    private static async Task HandleSearchAsync(
+        string query, string mode, string grepMode, string fileMode, bool defsOnly = false)
     {
         int generation = Interlocked.Increment(ref searchGeneration);
         lastSearchQuery = query;
@@ -1320,7 +1323,7 @@ internal static class SeekyModalWindowManager
                         _ => FffNativeClient.GrepMode.Plain,
                     };
                     FffNativeClient.GrepResult result =
-                        await FffClient.GrepAsync(query, nativeMode, maxResults, cancellationToken);
+                        await FffClient.GrepAsync(query, nativeMode, maxResults, cancellationToken, defsOnly);
                     if (result.RegexFallbackError is not null)
                     {
                         PostStatus($"regex error (fell back to literal): {result.RegexFallbackError}");
@@ -1338,8 +1341,9 @@ internal static class SeekyModalWindowManager
                             ranges = m.Ranges.Select(r => new[] { r.Start, r.End }).ToArray(),
                             gitStatus = m.GitStatus,
                             isBinary = m.IsBinary,
-                            // NOT m.IsDefinition: fff_c.dll v0.10.1 reports false for every match.
-                            isDefinition = SymbolClassifier.IsDefinition(m.Path, m.Text),
+                            // Either opinion: fff knows languages SymbolClassifier does not
+                            // (Lua), SymbolClassifier the C# properties and fields fff does not.
+                            isDefinition = m.IsDefinition || SymbolClassifier.IsDefinition(m.Path, m.Text),
                         })
                         .ToList();
                 }

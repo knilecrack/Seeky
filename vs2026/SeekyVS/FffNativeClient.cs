@@ -612,7 +612,12 @@ internal sealed partial class FffNativeClient : IDisposable
     /// <c>*.cs pattern</c>-style constraints itself). Pages through the file set until
     /// <paramref name="maxResults"/> matches are collected or the files run out.
     /// </summary>
-    public Task<GrepResult> GrepAsync(string query, GrepMode mode, int maxResults, CancellationToken cancellationToken)
+    /// <param name="definitionsOnly">
+    /// Keep only the lines that declare something, so <paramref name="maxResults"/> counts
+    /// definitions: a filter over the first hundred matches of a broad query finds few of them.
+    /// </param>
+    public Task<GrepResult> GrepAsync(
+        string query, GrepMode mode, int maxResults, CancellationToken cancellationToken, bool definitionsOnly = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxResults);
         ThrowIfDisposed();
@@ -651,7 +656,7 @@ internal sealed partial class FffNativeClient : IDisposable
                         // can match tens of thousands of lines in one 512-file page, and every one
                         // costs three native string decodes plus its highlight ranges.
                         result = GrepPageCore(
-                            query, mode, fileOffset, c_FilePageLimit, maxResults - matches.Count, withRanges: true);
+                            query, mode, fileOffset, c_FilePageLimit, maxResults - matches.Count, withRanges: true, definitionsOnly);
                     }
                     finally
                     {
@@ -734,8 +739,14 @@ internal sealed partial class FffNativeClient : IDisposable
     /// bounds the managed half, which is the expensive one.
     /// </param>
     /// <param name="withRanges">False to skip highlight-range translation entirely.</param>
+    /// <param name="definitionsOnly">
+    /// Drop every line neither fff nor <see cref="SymbolClassifier"/> calls a definition, before
+    /// its ranges are read. Not fff's own definition-only mode (<c>classify_definitions</c> 2):
+    /// its rules know no C# property or field, and SymbolClassifier knows no Lua.
+    /// </param>
     private GrepPage GrepPageCore(
-        string query, GrepMode mode, uint fileOffset, uint filePageLimit, int maxMatches, bool withRanges)
+        string query, GrepMode mode, uint fileOffset, uint filePageLimit, int maxMatches, bool withRanges,
+        bool definitionsOnly = false)
     {
         ThrowIfNotStartedCore();
 
@@ -813,9 +824,20 @@ internal sealed partial class FffNativeClient : IDisposable
                 ReadOnlySpan<byte> lineBytes = NullTerminatedSpan(Native.fff_grep_match_get_line_content(match));
                 string text = Encoding.UTF8.GetString(lineBytes);
 
-                // is_definition is read but never trusted: fff_c.dll v0.10.1 reports false for
-                // every match, including its own documented cases ('class Foo', 'fn bar').
-                // SymbolClassifier does the real classification — see SymbolIndex.
+                // is_definition means "this line declares the name that matched" (fff v0.12; v0.10.1
+                // reported false for every match). It is one opinion of two: callers that show a
+                // badge ask SymbolClassifier as well, and SymbolIndex asks only SymbolClassifier.
+                bool isDefinition = Native.fff_grep_match_get_is_definition(match);
+                if (definitionsOnly && !isDefinition)
+                {
+                    if (!SymbolClassifier.IsDefinition(path, text))
+                    {
+                        continue;
+                    }
+
+                    isDefinition = true;
+                }
+
                 matches.Add(new GrepMatch(
                     path,
                     checked((int)Native.fff_grep_match_get_line_number(match)),
@@ -824,7 +846,7 @@ internal sealed partial class FffNativeClient : IDisposable
                     withRanges ? ReadMatchRanges(match, lineBytes) : [],
                     PtrToString(Native.fff_grep_match_get_git_status(match)),
                     Native.fff_grep_match_get_is_binary(match),
-                    Native.fff_grep_match_get_is_definition(match)));
+                    isDefinition));
             }
 
             return new GrepPage(

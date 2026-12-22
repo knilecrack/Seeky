@@ -242,8 +242,8 @@ same — these failures are all silent or cryptic without instrumentation.
   lines matching any `|`-separated literal, via `fff_multi_grep`); in Find Files it cycles
   **fuzzy** (default, `fff_search`) → **plain** (the query as a literal piece of the path, smart
   case) → **glob** (`fff_glob`, `**/*Test*.cs`), saved per solution like the grep sub-mode. **Ctrl+D** toggles a
-  definitions-only filter on grep results (`SymbolClassifier`-tagged, shown with a
-  `def` badge), **Ctrl+F** on a Find Files / Files & Folders / Git Modified row switches to Live
+  definitions-only filter on grep results (shown with a `def` badge; Live Grep filters the whole
+  workspace, not just the first hundred matches), **Ctrl+F** on a Find Files / Files & Folders / Git Modified row switches to Live
   Grep scoped to it (`folder/ ` or `**/path/file.cs ` — v0.10.1 ignores a bare file path as a grep
   constraint but honours the glob), **Ctrl+T** cycles the colour theme (see "Settings file"),
   **↑/↓** (and
@@ -308,12 +308,15 @@ fff's signature **fuzzy grep** mode plus frecency learning. `FffNativeClient` im
   `fff_refresh_git_status` runs on every popup show. "Git Modified" mode lists/searches only
   files with a non-empty status — the normal fuzzy search filtered client-side, with an
   `fff_glob '*'` fallback for the empty query (all modified files, ranked by frecency).
-- **Definitions**: classified by `SymbolClassifier` on the C# side — declaration lines get a `def`
-  badge and the page's **Ctrl+D** definitions-only filter. **Not** fff's `classify_definitions`:
-  the flag is passed and the `is_definition` bit is read, but `fff_c.dll` v0.10.1 reports `false`
-  for every match, including fff's own documented cases (a fixture of `class Foo {`, `fn bar() {}`,
-  `def baz():`, `struct Q {}` scores 0/13). Until that is fixed upstream the bit is dead, and the
-  `def` badge silently never appeared.
+- **Definitions**: a line is a definition when either `SymbolClassifier` (C# side) or fff's
+  `is_definition` bit says so — declaration lines get a `def` badge and pass the **Ctrl+D**
+  definitions-only filter. Neither covers the other: fff (v0.12) marks the line that declares the
+  name that matched and knows languages `SymbolClassifier` has no rule for (Lua), but no C#
+  property or field; `SymbolClassifier` knows those. That is also why fff's own definition-only
+  mode (`classify_definitions` 2) is not used: Ctrl+D in Live Grep sends `defsOnly` with the
+  search and `FffNativeClient.GrepAsync` drops the other lines itself, page by page, so the
+  result cap counts definitions. (v0.10.1 reported the bit `false` for every match; the
+  workspace symbol index still asks `SymbolClassifier` alone.)
 - **Symbols**: a paged `fff_live_grep` regex sweep over declaration-shaped lines feeds
   `SymbolClassifier`; the result is cached per workspace and fuzzy-filtered in-process. Full sweep
   cost measured against the shipped DLL: **2.6s / 36 899 symbols** on msbuild (2692 indexed files,
