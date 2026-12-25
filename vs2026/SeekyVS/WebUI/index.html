@@ -501,7 +501,10 @@
                     command_history, search_history, quickfix, breakpoints; host-entered, list on an empty query):
                     items [{ name, kind, detail, nameRanges, path?, line?, col?, preview?,
                     pick? }] - pick rows send 'pick', the rest 'open'; preview is shown as is
-                    { type: 'preview', path, content, line? }   dirs: content = entry listing
+                    { type: 'preview', path, content, line?, firstLine? }   dirs: content = entry
+                    listing; firstLine (default 1) is the file line content starts at, for a
+                    window around a match deep in a long file. A reply is drawn only while its
+                    path and line are still the selected row's
                     { type: 'preview', path, binary: true }     binary files: no content
                     { type: 'status', message }
                     { type: 'reset' }                      clean slate each time the popup is shown
@@ -706,12 +709,32 @@
 
       // ---------------------------------------------------------------- search
 
+      // A search is owed from the first keystroke (the debounce) until its results arrive.
+      // Enter in that window waits for them (openOrDefer): it used to open whatever the list
+      // still showed, the row of the previous query.
+      var searchPending = false;
+      var pendingTimer = 0;
+      var enterAt = 0;
+      var enterSplit;
+      // The page cleared its own list (empty prompt, Ctrl+F scope) while a search may still be
+      // running: its results belong to nothing now.
+      var ignoreResults = false;
+
+      function searchSettled() {
+        searchPending = false;
+        clearTimeout(pendingTimer);
+      }
+
       function sendSearch() {
         var query = queryEl.value;
         // Symbols, Symbol Path and Find Files (recent files) are browsable lists: an empty query
         // lists rather than clearing, so the picker is useful before the first keystroke.
         if (query.length === 0 && mode !== 'symbols' && mode !== 'path' && mode !== 'files' && !isListMode()) {
           // Clean state: no query, no search, no results.
+          ignoreResults = true;
+          searchSettled();
+          enterAt = 0;
+          quickfixMarked.clear();
           items = [];
           selected = -1;
           renderResults();
@@ -722,6 +745,15 @@
         }
         // defsOnly rides along so the host can filter before its result cap: the page-side
         // filter below only ever sees the first hundred matches.
+        ignoreResults = false;
+        searchPending = true;
+        clearTimeout(pendingTimer);
+        // Only a search slow enough to notice says so: most answer within a frame or two.
+        pendingTimer = setTimeout(function () {
+          if (searchPending) {
+            statusEl.textContent = 'searching…';
+          }
+        }, 250);
         send({ type: 'search', query: query, mode: mode, grepMode: grepMode, fileMode: fileMode, defsOnly: defsOnly });
       }
 
@@ -844,6 +876,10 @@
         queryEl.value = scope + ' ';
         queryEl.setSelectionRange(queryEl.value.length, queryEl.value.length);
         historyIndex = -1;
+        ignoreResults = true;
+        searchSettled();
+        enterAt = 0;
+        quickfixMarked.clear();
         items = [];
         selected = -1;
         renderResults();
@@ -919,6 +955,7 @@
         if (selected >= 0) {
           requestPreview(items[selected]);
         } else {
+          clearTimeout(previewTimer);
           previewTitleEl.textContent = '';
           previewContentEl.textContent = '';
         }
@@ -1100,41 +1137,68 @@
         }
       }
 
+      // What the preview pane holds, so a move to another line of the same file only moves the
+      // highlight: no request, no rebuild. firstLine is the file line of the first one shown -
+      // a host may send a window around a match deep in a long file (default 1).
+      var previewTimer = 0;
+      var previewPath = null;
+      var previewFirstLine = 1;
+      var previewLines = [];
+      var previewLineEls = [];
+      var previewHl = -1;
+
       function renderPreview(message) {
         previewTitleEl.textContent = message.path || '';
         previewContentEl.textContent = '';
+        previewPath = null;
+        previewHl = -1;
         // Binary files are never read — the host posts { binary: true } instead of content.
         if (message.binary) {
           previewContentEl.textContent = 'binary file — no preview';
           return;
         }
-        var matchLine = message.line || 0;
-        var hl = null;
-        (message.content || '').split('\n').forEach(function (lineText, index) {
+        previewFirstLine = message.firstLine || 1;
+        previewLines = (message.content || '').split('\n');
+        previewLineEls = previewLines.map(function (lineText) {
           var line = document.createElement('span');
           line.className = 'line';
-          if (index + 1 === matchLine) {
-            line.className = `${line.className} hl`;
-            hl = line;
-            // Span-level highlight of the match ranges within the match line (line modes only).
-            var sel = items[selected];
-            if (isGrepLike() && sel && sel.ranges && sel.ranges.length > 0) {
-              appendHighlightedSegments(line, lineText, sel.ranges);
-              previewContentEl.appendChild(line);
-              return;
-            }
-          }
           line.textContent = lineText;
           previewContentEl.appendChild(line);
+          return line;
         });
-        if (hl) {
-          hl.scrollIntoView({ block: 'center' });
+        previewPath = message.path || null;
+        highlightPreviewLine(message.line || 0);
+      }
+
+      // Moves the match-line highlight to file line matchLine. False when the pane does not
+      // hold that line.
+      function highlightPreviewLine(matchLine) {
+        if (previewHl >= 0) {
+          var old = previewLineEls[previewHl];
+          old.className = 'line';
+          old.textContent = previewLines[previewHl];
         }
+        previewHl = matchLine - previewFirstLine;
+        if (matchLine <= 0 || previewHl < 0 || previewHl >= previewLineEls.length) {
+          previewHl = -1;
+          return false;
+        }
+        var line = previewLineEls[previewHl];
+        line.className = 'line hl';
+        // Span-level highlight of the match ranges within the match line (line modes only).
+        var sel = items[selected];
+        if (isGrepLike() && sel && sel.ranges && sel.ranges.length > 0) {
+          line.textContent = '';
+          appendHighlightedSegments(line, previewLines[previewHl], sel.ranges);
+        }
+        line.scrollIntoView({ block: 'center' });
+        return true;
       }
 
       // Sends a preview request for an item — except binary files, which render a neutral
       // note locally (the host also guards against reading them).
       function requestPreview(item) {
+        clearTimeout(previewTimer);
         if (!item) {
           return;
         }
@@ -1149,7 +1213,18 @@
           previewContentEl.textContent = typeof item.preview === 'string' ? item.preview : (item.detail || '');
           return;
         }
-        send({ type: 'preview', path: item.path, line: item.line, binary: item.isBinary === true, directory: item.isDirectory === true });
+        // Already in the pane (and still there: clearing the pane detaches its lines).
+        if (item.path === previewPath && !item.isDirectory &&
+            previewLineEls.length > 0 && previewLineEls[0].parentNode === previewContentEl) {
+          previewTitleEl.textContent = item.path;
+          if (!item.line || highlightPreviewLine(item.line)) {
+            return;
+          }
+        }
+        // Trailing: a held arrow key asks once, for the row it stops on, not once per row.
+        previewTimer = setTimeout(function () {
+          send({ type: 'preview', path: item.path, line: item.line, binary: item.isBinary === true, directory: item.isDirectory === true });
+        }, 40);
       }
 
       function select(index) {
@@ -1181,6 +1256,15 @@
           row.scrollIntoView({ block: 'nearest' });
         }
         requestPreview(items[index]);
+      }
+
+      function openOrDefer(split) {
+        if (searchPending) {
+          enterAt = Date.now();
+          enterSplit = split;
+          return;
+        }
+        openSelected(split);
       }
 
       // split (VSNeo): undefined, 'vertical' (Ctrl+V) or 'horizontal' (Ctrl+X), Telescope's
@@ -1468,11 +1552,15 @@
 
       queryEl.addEventListener('input', function () {
         historyIndex = -1; // typing abandons history navigation
+        searchPending = true;
+        enterAt = 0;
         scheduleSearch();
       });
 
       function onPromptKeyDown(e) {
-        var key = e.key;
+        // Letters compare in lower case: with Shift held or Caps Lock on, e.key is 'Q', and
+        // Ctrl+Shift+Q, Ctrl+Shift+G and (under Caps Lock) every Ctrl+letter matched nothing.
+        var key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
         if (key === 'Tab' || (key === 'g' && e.ctrlKey)) {
           e.preventDefault();
           toggleMode(e.shiftKey);
@@ -1517,10 +1605,10 @@
         } else if (key === 'v' && e.ctrlKey && vsneo) {
           // Telescope's Ctrl+V. It takes the paste chord; Shift+Insert still pastes.
           e.preventDefault();
-          openSelected('vertical');
+          openOrDefer('vertical');
         } else if (key === 'x' && e.ctrlKey && vsneo) {
           e.preventDefault();
-          openSelected('horizontal');
+          openOrDefer('horizontal');
         } else if ((key === ' ' || e.code === 'Space') && e.ctrlKey && vsneo) {
           e.preventDefault();
           toggleQuickfixMark();
@@ -1565,7 +1653,7 @@
           }
         } else if (key === 'Enter') {
           e.preventDefault();
-          openSelected();
+          openOrDefer();
         }
       }
       queryEl.addEventListener('keydown', onPromptKeyDown);
@@ -1634,6 +1722,10 @@
             return;
           }
           if (message.type === 'results') {
+            if (ignoreResults) {
+              return;
+            }
+            searchSettled();
             items = message.items || [];
             quickfixMarked.clear(); // indices belong to this result set only
             lastCapped = !!message.capped;
@@ -1658,7 +1750,20 @@
             }
             updateResultStatus();
             showSelectedPreview();
+            // Enter pressed while this search was owed. Not after a few seconds: a search that
+            // failed never answers, and a later list must not open on its own.
+            var owed = enterAt > 0 && Date.now() - enterAt < 3000;
+            enterAt = 0;
+            if (owed) {
+              openSelected(enterSplit);
+            }
           } else if (message.type === 'preview') {
+            // Reads finish in any order: only the selected row's reply is drawn.
+            var shown = items[selected];
+            if (!shown || shown.path !== message.path ||
+                (typeof message.line === 'number' && shown.line && shown.line !== message.line)) {
+              return;
+            }
             renderPreview(message);
           } else if (message.type === 'status') {
             statusEl.textContent = message.message || '';
@@ -1667,6 +1772,9 @@
             setNormal(false);
             showHelp(false);
             queryEl.value = '';
+            ignoreResults = true; // a search of the previous show may still answer
+            searchSettled();
+            enterAt = 0;
             items = [];
             quickfixMarked.clear();
             defsOnly = false;
