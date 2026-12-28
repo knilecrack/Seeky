@@ -1602,17 +1602,17 @@
         } else if (key === 'f' && e.ctrlKey) {
           e.preventDefault();
           grepInSelected();
-        } else if (key === 'v' && e.ctrlKey && vsneo) {
+        } else if (key === 'v' && e.ctrlKey && !e.shiftKey && vsneo) {
           // Telescope's Ctrl+V. It takes the paste chord; Shift+Insert still pastes.
           e.preventDefault();
           openOrDefer('vertical');
-        } else if (key === 'x' && e.ctrlKey && vsneo) {
+        } else if (key === 'x' && e.ctrlKey && !e.shiftKey && vsneo) {
           e.preventDefault();
           openOrDefer('horizontal');
         } else if ((key === ' ' || e.code === 'Space') && e.ctrlKey && vsneo) {
           e.preventDefault();
           toggleQuickfixMark();
-        } else if (key === 'b' && e.ctrlKey && vsneo) {
+        } else if (key === 'b' && e.ctrlKey && !e.shiftKey && vsneo) {
           e.preventDefault();
           sendBookmarks();
         } else if (key === 'q' && e.altKey && vsneo) {
@@ -1685,6 +1685,8 @@
           if (promptNormal && !inNormal) {
             setNormal(true);
           } else {
+            // An Enter still waiting for its search must not open a row after this.
+            enterAt = 0;
             send({ type: 'close' });
           }
           return;
